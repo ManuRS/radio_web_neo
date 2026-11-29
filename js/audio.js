@@ -384,7 +384,7 @@ function normTick() {
     const key = d.station.id + '|' + d.variant;
     if (!d.norm || d.norm.key !== key) {   // emisora nueva en este deck: se parte del nivel recordado, si lo hay
       const mem = levels[key];
-      d.norm = { key, pow: typeof mem === 'number' ? Math.pow(10, mem / 10) : null, count: 0, sure: typeof mem === 'number', last: 0, logged: 0 };
+      d.norm = { key, pow: typeof mem === 'number' ? Math.pow(10, mem / 10) : null, count: 0, sure: typeof mem === 'number', mem: typeof mem === 'number', last: 0, logged: 0 };
     }
     const n = d.norm;
     d.levelAn.getFloatTimeDomainData(levelBuf);
@@ -392,10 +392,12 @@ function normTick() {
     for (let i = 0; i < levelBuf.length; i++) sum += levelBuf[i] * levelBuf[i];
     const p = sum / levelBuf.length;
     if (toDb(p) >= NORM_SILENCE_DB) {
-      const now = performance.now(), dt = n.last ? (now - n.last) / 1000 : 0.25;
+      // dt con tope: tras un silencio largo, la primera medida no puede pesar como si llevara todo ese tiempo
+      const now = performance.now(), dt = n.last ? Math.min(1, (now - n.last) / 1000) : 0.25;
       n.last = now;
       n.count++;
-      n.pow = n.pow === null ? p : n.pow + (p - n.pow) * Math.max(Math.min(dt / NORM_TAU_S, 1), 1 / (n.count + 1));
+      // sin nivel recordado, los primeros segundos se promedian deprisa; con él, se parte de lo recordado y no de la primera medida
+      n.pow = n.pow === null ? p : n.pow + (p - n.pow) * Math.max(dt / NORM_TAU_S, n.mem ? 0 : 1 / (n.count + 1));
       if (n.count >= 12) n.sure = true;   // unos 3 s de audio medido
     }
     if (!n.sure || n.pow === null) continue;

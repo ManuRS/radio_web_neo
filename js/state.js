@@ -42,7 +42,7 @@ export const STALL_S = 8;
 export const NORM_TARGET_DB = -16;    // nivel de referencia al que se lleva todo lo que llega
 export const NORM_MAX_BOOST_DB = 24;  // subida máxima (dB)
 export const NORM_MAX_CUT_DB = 8;     // bajada máxima (dB): lo que llega muy alto también se rebaja
-export const NORM_TAU_S = 8;          // lo que tarda en adaptarse el nivel medido (s)
+export const NORM_TAU_S = 30;         // lo que tarda en adaptarse el nivel medido (s): con menos, sigue las subidas y bajadas de la música (bombeo)
 export const NORM_SILENCE_DB = -55;   // por debajo de este nivel se considera silencio y no cuenta
 // Modo boletines: la emisora de noticias se conecta en silencio con esta antelación (s) sobre la hora de entrada (como en Radio Web Fast).
 // Chrome solo despierta una página silenciosa una vez por minuto: con 90 s siempre hay un despertar dentro del margen
