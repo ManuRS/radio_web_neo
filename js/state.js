@@ -25,9 +25,16 @@ export const SILENCE_DB = -40;   // por debajo de este nivel (dB) el final de un
 export const LOAD_TIMEOUT_S = 15;
 export const NEWS_LOAD_MARGIN_S = 4;   // si la emisora de noticias aún no suena al empezar la transición, margen extra que se añade a la antelación (s)
 // Directo: el audio no puede ir muy por detrás de la emisión (tras una pausa o un corte de red se salta al directo)
-export const LIVE_MARGIN_S = 1.5;       // al saltar se deja este colchón de audio por delante (s)
+export const LIVE_MARGIN_S = 1.5;       // retraso normal mientras no se ha medido el de la conexión (s)
 export const LIVE_RESUME_SLACK_S = 1;   // tras una pausa ajena se salta si el retraso supera el normal en más de esto (s)
-export const LIVE_SLACK_S = 3;          // sonando, se salta si el retraso supera el normal en más de esto (s)
+export const LIVE_SLACK_S = 8;          // sonando, se salta si el retraso supera el normal en más de esto (s); por debajo se recupera acelerando
+export const LIVE_SPEED = 1.03;         // velocidad mientras se recupera (como una app nativa: no se nota)
+export const LIVE_SPEED_SLACK_S = 1;    // se acelera si el retraso supera el normal en más de esto (s)
+export const LIVE_SPEED_DONE_S = 0.3;   // y se vuelve a la velocidad normal al quedar a menos de esto (s)
+// Colchón: con el móvil bloqueado la red llega a rachas. Si el búfer se vacía, se espera a tener este audio por delante antes de seguir (un solo
+// corte en vez de una racha de microcortes) y el salto al directo nunca deja menos (no se aplica a HLS, que lleva su propio búfer)
+export const CUSHION_S = 3;             // audio por delante con el que se vuelve a sonar (s)
+export const CUSHION_WAIT_MS = 6000;    // espera máxima por él (ms)
 // Reconexión de una emisora que se corta: esperas crecientes (s) y tiempo sin avanzar que se da por colgado (s)
 export const RETRY_S = [2, 4, 8, 10];
 export const STALL_S = 8;

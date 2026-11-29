@@ -6,7 +6,7 @@
 // emisora es abrir un deck nuevo en silencio y fundir uno con otro. Basado en el motor de Radio Web Fast (script-livesound.js), sin depender de la página.
 // El deck no sabe nada del audio de la página: audio.js le conecta los nodos de Web Audio mediante los ganchos (hooks) que recibe.
 
-import { S, LIVE_MARGIN_S, LIVE_RESUME_SLACK_S, LIVE_SLACK_S, RETRY_S, STALL_S } from './state.js';
+import { S, CUSHION_S, CUSHION_WAIT_MS, LIVE_MARGIN_S, LIVE_RESUME_SLACK_S, LIVE_SLACK_S, LIVE_SPEED, LIVE_SPEED_DONE_S, LIVE_SPEED_SLACK_S, RETRY_S, STALL_S } from './state.js';
 import { log, toast } from './ui.js';
 
 // ===========
@@ -98,6 +98,9 @@ export class Deck {
     this.stuckS = 0;
     this.lagMin = Infinity;
     this.interrupted = false;
+    this.holding = false;             // búfer vacío: parado (velocidad 0) hasta tener el colchón por delante
+    this.holdTimer = null;
+    this.speeding = false;            // recuperando retraso con algo más de velocidad
     this.token = 0;                   // cada carga nueva invalida las esperas de la anterior
     this.playedSince = 0;
     this.waiters = [];                // esperas de ready()
@@ -135,6 +138,7 @@ export class Deck {
     this.hooks.attach(this);
     el.addEventListener('playing', () => this.onPlaying(el));
     el.addEventListener('error', () => this.onError(el));
+    el.addEventListener('waiting', () => this.holdForCushion(el));
     el.addEventListener('ended', () => { if (el === this.el && this.state !== 'closed') this.retrySoon('el stream terminó'); });
     el.addEventListener('pause', () => {
       // una pausa que no hemos pedido nosotros (otra app, el sistema, se desconecta el Bluetooth): se anota y se avisa (player.js la convierte en pausa)
@@ -151,6 +155,7 @@ export class Deck {
 
   teardownEl() {
     clearTimeout(this.retryTimer);
+    this.endHold();
     if (this.hls) { try { this.hls.destroy(); } catch (_) {} this.hls = null; }
     if (this.el) {
       const el = this.el;
@@ -356,7 +361,53 @@ export class Deck {
     this.lastTime = t;
     if (this.stuckS >= STALL_S) { this.stuckS = 0; this.retrySoon('sin avanzar ' + STALL_S + ' s'); return; }
     if (Date.now() - this.playedSince > 10000) this.fails = 0;   // llevaba rato sonando bien: los fallos anteriores ya no cuentan
-    if (this.kind !== 'hls') this.catchUp(LIVE_SLACK_S, 'retraso acumulado');
+    this.liveTick();
+  }
+
+  // ===========================
+  // == COLCHÓN Y DIRECTO ==
+  // ===========================
+  // Búfer vacío con la emisora sonando: la reproducción se detiene (velocidad 0, sin pausar: la notificación no se entera) hasta tener CUSHION_S por
+  // delante. Al empezar a sonar no se aplica. HLS no: hls.js lleva su propio búfer por segmentos
+  holdForCushion(el) {
+    if (el !== this.el || this.kind === 'hls' || this.holding || this.state !== 'playing' || this.held || el.paused || el.currentTime < 1) return;
+    this.holding = true;
+    this.speeding = false;
+    const at = Date.now();
+    el.playbackRate = 0;
+    log(this.station.name + ': búfer vacío, se espera a tener ' + CUSHION_S + ' s de audio');
+    this.holdTimer = setInterval(() => {
+      if (el === this.el && this.state === 'playing' && !this.held && !el.paused && this.bufferedAhead() < CUSHION_S && Date.now() - at < CUSHION_WAIT_MS) return;
+      this.endHold();
+    }, 100);
+  }
+
+  endHold() {
+    clearInterval(this.holdTimer);
+    this.holdTimer = null;
+    if (!this.holding && !this.speeding) return;
+    this.holding = this.speeding = false;
+    if (this.el) this.el.playbackRate = 1;
+  }
+
+  // Retraso normal de la conexión: el más bajo que se ha visto, sin bajar del colchón (el colchón no cuenta como retraso)
+  lagBase() { return Math.max(CUSHION_S, isFinite(this.lagMin) ? this.lagMin : LIVE_MARGIN_S); }
+
+  // Pegado al directo mientras suena (una vez por segundo): un retraso pequeño se recupera acelerando un poco; uno grande, saltando
+  liveTick() {
+    if (this.kind === 'hls' || this.holding || isFinite(this.el.duration)) return;
+    const lag = this.bufferedAhead();
+    if (lag > 0) this.lagMin = Math.min(this.lagMin, lag);
+    const over = lag - this.lagBase();
+    if (over > LIVE_SLACK_S) { this.endHold(); this.catchUp(LIVE_SLACK_S, 'retraso acumulado'); return; }
+    if (!this.speeding && over > LIVE_SPEED_SLACK_S) {
+      this.speeding = true;
+      this.el.playbackRate = LIVE_SPEED;
+      log(this.station.name + ': retraso de ' + over.toFixed(1) + ' s, se recupera acelerando');
+    } else if (this.speeding && over <= LIVE_SPEED_DONE_S) {
+      this.endHold();
+      log(this.station.name + ': de vuelta en el directo');
+    }
   }
 
   // Segundos de audio en cola por detrás del directo
@@ -367,16 +418,18 @@ export class Deck {
     } catch (_) { return 0; }
   }
 
-  // El retraso normal de cada conexión es el más bajo que se ha visto; si lo supera en más de slack segundos (tras una pausa o un corte de red), salta al directo
+  // Si el retraso supera el normal (lagBase) en más de slack segundos (tras una pausa o un corte de red), salta al directo dejando el retraso normal:
+  // nunca menos, para no gastar el colchón
   catchUp(slack, why) {
     if (!this.el || this.kind === 'hls') return;
     if (isFinite(this.el.duration)) return;                       // no es un directo (fichero con duración): no hay nada a lo que saltar
     if (Date.now() - (this.lastJump || 0) < 15000) return;        // tras un salto se espera, para no encadenar saltos si el navegador no lo atiende
     const lag = this.bufferedAhead();
-    if (!this.el.paused && lag > 0) this.lagMin = Math.min(this.lagMin, lag);
-    if (lag <= (isFinite(this.lagMin) ? this.lagMin : LIVE_MARGIN_S) + slack) return;
+    if (!this.el.paused && !this.holding && lag > 0) this.lagMin = Math.min(this.lagMin, lag);
+    const base = this.lagBase();
+    if (lag <= base + slack) return;
     this.lastJump = Date.now();
-    try { this.el.currentTime = this.el.buffered.end(this.el.buffered.length - 1) - LIVE_MARGIN_S; } catch (_) { return; }
+    try { this.el.currentTime = this.el.buffered.end(this.el.buffered.length - 1) - base; } catch (_) { return; }
     log('Se salta al directo en ' + this.station.name + ' (' + why + ', ' + Math.round(lag) + ' s de retraso)');
   }
 
@@ -384,6 +437,7 @@ export class Deck {
   hold() {
     if (this.state === 'closed') return;
     this.held = true;
+    this.endHold();
     clearTimeout(this.retryTimer);
     this.retryWait = false;
     if (this.el) { try { this.el.pause(); } catch (_) {} }

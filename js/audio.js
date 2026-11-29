@@ -525,7 +525,13 @@ window.addEventListener('online', () => recoverAllIfStalled('vuelve la red'));
 // Página restaurada desde la caché de ida y vuelta del navegador
 window.addEventListener('pageshow', e => { if (e.persisted) recoverAllIfStalled('página restaurada'); });
 
+// Con la página en segundo plano el navegador puede retrasar el temporizador y luego encadenar dos pasadas casi seguidas: en ese tiempo ni el reloj del
+// audio ni las emisoras avanzan, y no es un atasco. Una pasada que llega antes de medio segundo no cuenta
+let lastTick = 0;
 setInterval(() => {
+  const now = performance.now();
+  if (now - lastTick < 500) return;
+  lastTick = now;
   for (const d of decks) d.watch();
   if (!S.audioCtx || !anyPlaying()) { stuck = badCtx = 0; return; }
   if (S.audioCtx.state !== 'running') {
