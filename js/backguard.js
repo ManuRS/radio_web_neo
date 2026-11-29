@@ -21,33 +21,25 @@ document.getElementById('exitNote').textContent = MOBILE
   : 'No cierres la pestaña para seguir escuchando la radio';
 
 const playing = () => !stop.disabled;   // hay una sesión de escucha (el botón Detener se puede pulsar)
-let guarded = false, leaving = false, watcher = null, dlgWatcher = null;
+let guarded = false, leaving = false, watcher = null;
 const useWatcher = MOBILE && 'CloseWatcher' in window;
 
-// Con CloseWatcher: un vigilante nuevo por cada pregunta (Chrome solo deja cancelar el mismo un par de veces). Con la radio parada se quita
+// Con CloseWatcher (como en Trenecitos): solo se escucha "close", que llega siempre. "cancel" solo se puede frenar si se ha tocado la página desde el último
+// atrás, y al tercer atrás sin tocar sacaba de la app. Cada atrás abre o cierra la ventana y crea otro vigilante, después de la ventana, para que el
+// siguiente atrás le llegue a él antes que al de la propia ventana. Con la radio parada se quita
 function armWatcher() {
-  if (watcher || leaving || !playing() || dlg.open) return;
+  if (watcher || leaving || !playing()) return;
   const w = new CloseWatcher();
   watcher = w;
-  // Primer gesto atrás: abre la ventana. Chrome solo deja cancelarlo si se ha tocado la página desde el último; si no, salta a "close" para que nadie quede atrapado
-  w.addEventListener('cancel', e => {
-    if (!e.cancelable) return;
-    e.preventDefault();
-    w.destroy();
+  w.addEventListener('close', () => {
+    if (watcher !== w) return;
     watcher = null;
-    if (playing()) showExit();
+    if (leaving) return;
+    if (!playing()) { history.back(); return; }
+    if (dlg.open) closeDialog(dlg); else openDialog(dlg);
+    armWatcher();
   });
-  w.addEventListener('close', () => { watcher = null; if (!leaving) history.back(); });
 }
-// Abre la ventana; con CloseWatcher, tiene su propio vigilante (no se confía en el de la ventana, que no se crea bien si se abre desde un gesto atrás): atrás la cierra
-function showExit() {
-  openDialog(dlg);
-  if (!useWatcher || dlgWatcher) return;
-  const d = new CloseWatcher();
-  dlgWatcher = d;
-  d.addEventListener('close', () => { dlgWatcher = null; cancel(); });
-}
-dlg.addEventListener('close', () => { if (dlgWatcher) { dlgWatcher.destroy(); dlgWatcher = null; } });
 function disarmWatcher() {
   if (!watcher) return;
   watcher.destroy();
@@ -70,7 +62,7 @@ window.addEventListener('popstate', e => {
   guarded = false;
   if (leaving) return;
   if (!playing()) { history.back(); return; }   // sin radio: el atrás que se pulsó sigue hasta la página anterior
-  if (dlg.open) closeDialog(dlg); else showExit();
+  if (dlg.open) closeDialog(dlg); else openDialog(dlg);
   arm();   // siempre queda una entrada propia detrás: con la ventana abierta, atrás la cierra y no saca de la página
 });
 
@@ -80,7 +72,7 @@ function cancel() {
 }
 document.getElementById('exitCancel').addEventListener('click', cancel);
 document.getElementById('exitClose').addEventListener('click', cancel);
-dlg.addEventListener('cancel', e => { e.preventDefault(); cancel(); });   // Escape (o atrás, si la ventana tiene su vigilante propio)
+dlg.addEventListener('cancel', e => { e.preventDefault(); cancel(); });   // Escape (PC) o el vigilante de la propia ventana
 document.getElementById('exitGo').addEventListener('click', async () => {
   if (leaving) return;
   leaving = true;
