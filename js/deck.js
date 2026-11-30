@@ -100,6 +100,7 @@ export class Deck {
     this.interrupted = false;
     this.holding = false;             // búfer vacío: parado (velocidad 0) hasta tener el colchón por delante
     this.holdTimer = null;
+    this.holdAt = 0;
     this.speeding = false;            // recuperando retraso con algo más de velocidad
     this.token = 0;                   // cada carga nueva invalida las esperas de la anterior
     this.playedSince = 0;
@@ -373,11 +374,11 @@ export class Deck {
     if (el !== this.el || this.kind === 'hls' || this.holding || this.state !== 'playing' || this.held || el.paused || el.currentTime < 1) return;
     this.holding = true;
     this.speeding = false;
-    const at = Date.now();
+    this.holdAt = Date.now();
     el.playbackRate = 0;
     log(this.station.name + ': búfer vacío, se espera a tener ' + CUSHION_S + ' s de audio');
     this.holdTimer = setInterval(() => {
-      if (el === this.el && this.state === 'playing' && !this.held && !el.paused && this.bufferedAhead() < CUSHION_S && Date.now() - at < CUSHION_WAIT_MS) return;
+      if (el === this.el && this.state === 'playing' && !this.held && !el.paused && this.bufferedAhead() < CUSHION_S && Date.now() - this.holdAt < CUSHION_WAIT_MS) return;
       this.endHold();
     }, 100);
   }
@@ -386,6 +387,7 @@ export class Deck {
     clearInterval(this.holdTimer);
     this.holdTimer = null;
     if (!this.holding && !this.speeding) return;
+    if (this.holding) log(this.station.name + ': fin de la espera del colchón, ' + ((Date.now() - this.holdAt) / 1000).toFixed(1) + ' s');
     this.holding = this.speeding = false;
     if (this.el) this.el.playbackRate = 1;
   }
